@@ -120,7 +120,7 @@ export default function Recorder() {
         video.srcObject = stream;
         video.muted = true; // avoid echo while previewing
         video.controls = false;
-        await video.play().catch(() => { }); // some browsers reject play() harmlessly
+        await video.play().catch(() => {}); // some browsers reject play() harmlessly
       }
       setStatus("previewing");
     } catch (e) {
@@ -263,11 +263,11 @@ export default function Recorder() {
   const live = status === "previewing" || status === "countdown" || status === "recording";
   const remaining = MAX_SECONDS - seconds;
   const btn =
-    "rounded-lg px-5 py-3 text-base font-medium text-white transition disabled:cursor-not-allowed disabled:opacity-50";
+    "rounded-full px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-lg bg-black">
+      <div className="relative overflow-hidden rounded-2xl bg-captain-dark">
         <video
           ref={videoRef}
           playsInline
@@ -298,7 +298,7 @@ export default function Recorder() {
       {status === "recording" && (
         <div className="h-2 w-full overflow-hidden rounded bg-slate-200" aria-hidden>
           <div
-            className={`h-full transition-all ${remaining <= WARN_SECONDS ? "bg-amber-500" : "bg-red-600"}`}
+            className={`h-full transition-all ${remaining <= WARN_SECONDS ? "bg-sun" : "bg-coral"}`}
             style={{ width: `${(seconds / MAX_SECONDS) * 100}%` }}
           />
         </div>
@@ -321,7 +321,7 @@ export default function Recorder() {
           <div className="space-y-2">
             <p>Uploading... {progress}% — please keep this page open.</p>
             <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
-              <div className="h-full bg-blue-700 transition-all" style={{ width: `${progress}%` }} />
+              <div className="h-full bg-captain transition-all" style={{ width: `${progress}%` }} />
             </div>
           </div>
         )}
@@ -332,14 +332,14 @@ export default function Recorder() {
         )}
       </div>
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap justify-center gap-3">
         {(status === "idle" || status === "starting") && (
-          <button onClick={startCamera} disabled={status === "starting"} className={`${btn} bg-slate-800`}>
+          <button onClick={startCamera} disabled={status === "starting"} className={`${btn} bg-captain`}>
             Turn on camera
           </button>
         )}
         {status === "previewing" && (
-          <button onClick={startCountdown} className={`${btn} bg-red-600`}>
+          <button onClick={startCountdown} className={`${btn} bg-coral`}>
             Start recording
           </button>
         )}
@@ -363,7 +363,7 @@ export default function Recorder() {
             <button onClick={reRecord} className={`${btn} bg-slate-500`}>
               Record again
             </button>
-            <button onClick={submit} className={`${btn} bg-blue-700`}>
+            <button onClick={submit} className={`${btn} bg-captain`}>
               {error ? "Try submitting again" : "Submit video"}
             </button>
           </>
