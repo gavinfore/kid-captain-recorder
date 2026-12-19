@@ -41,6 +41,12 @@ function cameraErrorMessage(e: unknown) {
   }
 }
 
+// True for Safari and for every browser on iPhone/iPad (they all use Safari's engine).
+function isWebKit() {
+  const ua = navigator.userAgent;
+  return /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
+}
+
 function formatTime(total: number) {
   const m = Math.floor(total / 60);
   const s = total % 60;
@@ -110,7 +116,11 @@ export default function Recorder() {
     clearPlayback();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        // Safari (and every browser on iPhone) adds black bars to the recording when we ask for a
+        // specific size, so only ask for 720p on other browsers.
+        video: isWebKit()
+          ? { facingMode: "user" }
+          : { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       streamRef.current = stream;
