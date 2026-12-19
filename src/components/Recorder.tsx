@@ -120,7 +120,7 @@ export default function Recorder() {
         video.srcObject = stream;
         video.muted = true; // avoid echo while previewing
         video.controls = false;
-        await video.play().catch(() => {}); // some browsers reject play() harmlessly
+        await video.play().catch(() => { }); // some browsers reject play() harmlessly
       }
       setStatus("previewing");
     } catch (e) {
@@ -267,12 +267,12 @@ export default function Recorder() {
 
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-2xl bg-captain-dark">
+      <div className="relative aspect-video overflow-hidden rounded-2xl bg-black">
         <video
           ref={videoRef}
           playsInline
           // Mirror the live preview so it feels like a mirror; the saved video is not mirrored.
-          className={`aspect-video w-full object-cover ${live ? "-scale-x-100" : ""}`}
+          className={`absolute inset-0 h-full w-full object-cover ${live ? "-scale-x-100" : ""}`}
         />
 
         {(status === "idle" || status === "starting") && (
