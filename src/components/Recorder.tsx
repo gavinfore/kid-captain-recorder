@@ -41,11 +41,10 @@ function cameraErrorMessage(e: unknown) {
   }
 }
 
-// True for Safari and for every browser on iPhone/iPad (they all use Safari's engine).
-function isWebKit() {
-  const ua = navigator.userAgent;
-  return /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
-}
+// Every recording is this size. We draw the camera into a canvas of this size and record the
+// canvas, because Safari otherwise adds black bars when the camera changes size mid-recording.
+const OUT_WIDTH = 1280;
+const OUT_HEIGHT = 720;
 
 function formatTime(total: number) {
   const m = Math.floor(total / 60);
@@ -61,6 +60,8 @@ export default function Recorder() {
   const chunksRef = useRef<Blob[]>([]);
   const playbackUrlRef = useRef<string | null>(null);
   const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const drawLoopRef = useRef<number | null>(null);
+  const canvasTrackRef = useRef<MediaStreamTrack | null>(null);
 
   const [status, setStatus] = useState<Status>("idle");
   const [blob, setBlob] = useState<Blob | null>(null);
@@ -75,6 +76,13 @@ export default function Recorder() {
     streamRef.current = null;
   }, []);
 
+  const stopDrawing = useCallback(() => {
+    if (drawLoopRef.current !== null) cancelAnimationFrame(drawLoopRef.current);
+    drawLoopRef.current = null;
+    canvasTrackRef.current?.stop();
+    canvasTrackRef.current = null;
+  }, []);
+
   const clearPlayback = useCallback(() => {
     if (playbackUrlRef.current) URL.revokeObjectURL(playbackUrlRef.current);
     playbackUrlRef.current = null;
@@ -85,11 +93,12 @@ export default function Recorder() {
     () => () => {
       if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
       if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      stopDrawing();
       stopCamera();
       clearPlayback();
       xhrRef.current?.abort();
     },
-    [stopCamera, clearPlayback],
+    [stopDrawing, stopCamera, clearPlayback],
   );
 
   // Warn before closing the tab if there's an unsent recording or an upload in progress.
@@ -116,11 +125,7 @@ export default function Recorder() {
     clearPlayback();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        // Safari (and every browser on iPhone) adds black bars to the recording when we ask for a
-        // specific size, so only ask for 720p on other browsers.
-        video: isWebKit()
-          ? { facingMode: "user" }
-          : { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       streamRef.current = stream;
@@ -163,16 +168,45 @@ export default function Recorder() {
 
   function startRecording() {
     const stream = streamRef.current;
-    if (!stream) return;
+    const video = videoRef.current;
+    if (!stream || !video) return;
     chunksRef.current = [];
+
+    // Draw each camera frame into a fixed 16:9 canvas, cropping the edges so it always fills.
+    const canvas = document.createElement("canvas");
+    canvas.width = OUT_WIDTH;
+    canvas.height = OUT_HEIGHT;
+    const ctx = canvas.getContext("2d");
+    if (!ctx || typeof canvas.captureStream !== "function") {
+      setError("This browser couldn't start recording. Please try a different browser.");
+      setStatus("previewing");
+      return;
+    }
+    const draw = () => {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (vw && vh) {
+        const scale = Math.max(OUT_WIDTH / vw, OUT_HEIGHT / vh);
+        const sw = OUT_WIDTH / scale;
+        const sh = OUT_HEIGHT / scale;
+        ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, OUT_WIDTH, OUT_HEIGHT);
+      }
+      drawLoopRef.current = requestAnimationFrame(draw);
+    };
+    draw();
+    const canvasStream = canvas.captureStream(30);
+    canvasTrackRef.current = canvasStream.getVideoTracks()[0] ?? null;
+    const recordStream = new MediaStream([...canvasStream.getVideoTracks(), ...stream.getAudioTracks()]);
+
     const mimeType = pickMimeType();
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(stream, {
+      recorder = new MediaRecorder(recordStream, {
         ...(mimeType ? { mimeType } : {}),
         videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
       });
     } catch {
+      stopDrawing();
       setError("This browser couldn't start recording. Please try a different browser.");
       setStatus("previewing");
       return;
@@ -182,6 +216,7 @@ export default function Recorder() {
     };
     recorder.onstop = () => {
       const recorded = new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || "video/webm" });
+      stopDrawing();
       stopCamera(); // turn the camera light off while reviewing
       clearPlayback();
       const url = URL.createObjectURL(recorded);
