@@ -25,7 +25,9 @@ async function open(t, width = 390) {
   await page.route("**/api/upload", (route) => route.fulfill({ status: 503 }));
   await page.goto("/");
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
-  await page.getByRole("link", { name: "Start recording" }).click();
+  assert.equal(await page.locator('a[href="/record"]').count(), 1);
+  await page.getByRole("link", { name: "Get started", exact: true }).click();
+  assert.equal(await page.getByRole("link", { name: "Record", exact: true }).count(), 0);
   await page.getByText("Your camera is off.").waitFor();
   return { page, click };
 }

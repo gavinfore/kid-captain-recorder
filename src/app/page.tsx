@@ -15,10 +15,9 @@ export default function Home() {
         </p>
         <a
           href="/record"
-          className="inline-flex items-center gap-2 rounded-full bg-coral px-7 py-4 text-lg font-semibold text-white shadow transition hover:brightness-110"
+          className="inline-flex items-center gap-2 rounded-full bg-sun px-7 py-4 text-lg font-semibold text-captain shadow transition hover:brightness-110"
         >
-          <span className="h-3 w-3 rounded-full bg-white" aria-hidden />
-          Start recording
+          Get started <span aria-hidden="true">→</span>
         </a>
       </div>
 

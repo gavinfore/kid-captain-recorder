@@ -30,10 +30,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </span>
               Kid Captain
             </a>
-            <div className="flex items-center gap-3 sm:gap-5 text-sm font-medium text-white/90">
-              <a href="/record" className="hover:text-white">
-                Record
-              </a>
+            <div className="text-sm font-medium text-white/90">
               <Help />
             </div>
           </nav>
