@@ -77,3 +77,12 @@ Canceling a transfer cannot retract data already received by Mux. Before launch,
 test interrupted uploads and verify receipt in a dedicated Mux test environment
 using non-personal footage. Confirm contributor eligibility, consent, moderation,
 access controls, retention and abuse prevention with the program team.
+
+### Device and network behavior
+
+- The mic meter analyzes the live input locally and warns after about 3.5 seconds of silence. Use replay to check the recorded sound. A missing meter does not disable recording.
+- After permission, browsers reporting multiple cameras show **Switch camera** before recording. Only the front preview is mirrored. If the other facing mode is unavailable, the recorder tries to restore the previous camera.
+- **Download recording** saves the browser's original WebM or MP4. The file remains on the user's device. **Record again** asks for confirmation before reopening the camera.
+- Offline users can record, review and download. Submitting requires a connection. An interrupted transfer automatically resumes when connectivity returns, with bounded retries for transient failures. Cancel stops automatic retries. Submitting the same take again checks the existing session first.
+- [Mux direct uploads](https://www.mux.com/docs/guides/upload-files-directly) use sequential 2 MiB chunks. After an uncertain response, the client sends a zero-byte status request and uses the returned range to resume. The take and URL exist only in this page's memory. Reloading or closing the page loses them. An expired URL requires starting a fresh upload.
+- Before release, test both physical cameras, mic levels, downloads and an offline/online transition on iOS Safari and Android Chrome. Use a non-personal clip in a test Mux environment and verify the upload endpoint exposes the Range response header and creates a single playable asset.

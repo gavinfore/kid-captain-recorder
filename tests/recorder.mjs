@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright";
@@ -34,7 +35,7 @@ async function open(t, width = 390) {
 
 test("mobile layout, tips, prompts and blocked permissions", async (t) => {
   const { page, click } = await open(t, 320);
-  assert.equal(await page.getByRole("link", {name: "Admin"}).count(), 0);
+  assert.equal(await page.getByRole("link", { name: "Admin" }).count(), 0);
   assert.equal((await page.request.get("/admin")).status(), 404);
   await click("Recording tips");
   await click("Got it");
@@ -80,7 +81,8 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
   await click("Cancel countdown");
   await click("Start recording");
   await page.getByText("Stop recording").waitFor();
-  await page.getByText(/0:01 \/ 2:00/).waitFor();
+  // Give the headless encoder two full seconds to produce a playable clip.
+  await page.getByText(/0:02 \/ 2:00/).waitFor();
   await click("Stop recording");
   const replay = page.getByLabel("Recorded video");
   await replay.waitFor();
@@ -88,6 +90,24 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
   const original = await replay.getAttribute("src");
   assert.match(original, /^blob:/);
   await click("Record again");
+  await click("Keep video");
+  assert.equal(await replay.getAttribute("src"), original);
+  await page.context().setOffline(true);
+  await page.getByText(/Reconnect to submit/).waitFor();
+  assert(await page.getByRole("button", { name: "Submit video" }).isDisabled());
+  const save = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download recording" }).click();
+  const file = await save;
+  assert.match(file.suggestedFilename(), /^kid-captain\.webm$/);
+  const bytes = await readFile(await file.path());
+  assert.equal(
+    bytes.length,
+    await page.evaluate(async (url) => (await (await fetch(url)).blob()).size, original),
+  );
+  await page.context().setOffline(false);
+  await page.getByText(/Reconnect to submit/).waitFor({ state: "hidden" });
+  await click("Record again");
+  await click("Start retake");
   await click("Keep previous take");
   assert.equal(await replay.getAttribute("src"), original);
   await click("Submit video");
@@ -114,33 +134,39 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
 
   const uploadUrl = "https://upload.invalid/test";
   await page.route("**/api/upload", (route) => route.fulfill({ json: { uploadUrl } }));
-  const sizes = [];
+  const ranges = [];
+  const offset = Math.floor(bytes.length / 2);
+  let suffix;
   await page.route(uploadUrl, (route) => {
     const req = route.request();
-    if (req.method() === "PUT") sizes.push(req.postDataBuffer().length);
+    const range = req.headers()["content-range"];
+    ranges.push(range);
+    if (ranges.length === 3) suffix = req.postDataBuffer();
     return route.fulfill({
-      status: req.method() === "PUT" && sizes.length === 1 ? 500 : 200,
+      status: ranges.length === 1 ? 500 : ranges.length === 2 ? 308 : 200,
       headers: {
         "access-control-allow-origin": baseURL,
-        "access-control-allow-methods": "PUT",
-        "access-control-allow-headers": "*",
+        "access-control-expose-headers": "Range",
+        ...(ranges.length === 2 ? { Range: "bytes=0-" + (offset - 1) } : {}),
       },
     });
   });
   await click("Submit video");
-  await page.getByText(/couldn’t confirm/).waitFor();
-  assert.equal(await replay.getAttribute("src"), original);
-  await click("Submit video");
   await page.waitForURL("**/thanks");
-  assert(sizes[0] > 0);
-  assert.deepEqual(sizes, [sizes[0], sizes[0]]);
+  const total = bytes.length;
+  assert.deepEqual(ranges, [
+    `bytes 0-${total - 1}/${total}`,
+    `bytes */${total}`,
+    `bytes ${offset}-${total - 1}/${total}`,
+  ]);
+  assert(suffix?.equals(bytes.subarray(offset)), "Resumed bytes must match the saved clip");
 });
 
 test("elapsed time limit automatically ends a desktop recording", async (t) => {
   const { page, click } = await open(t, 1366);
   await click("Turn on camera");
   await click("Start recording");
-  await page.getByText(/0:01 \/ 2:00/).waitFor();
+  await page.getByText(/0:02 \/ 2:00/).waitFor();
   await page.evaluate(() => {
     const now = Date.now;
     Date.now = () => now() + 120000;
@@ -152,7 +178,7 @@ test("a failed camera restart preserves the replay and leaving warns the user", 
   const { page, click } = await open(t);
   await click("Turn on camera");
   await click("Start recording");
-  await page.getByText(/0:01 \/ 2:00/).waitFor();
+  await page.getByText(/0:02 \/ 2:00/).waitFor();
   await click("Stop recording");
   const replay = page.getByLabel("Recorded video");
   await replay.waitFor();
@@ -163,6 +189,7 @@ test("a failed camera restart preserves the replay and leaving warns the user", 
     };
   });
   await click("Record again");
+  await click("Start retake");
   await page.getByText(/another app/).waitFor();
   assert.equal(await replay.getAttribute("src"), original);
   const warning = page.waitForEvent("dialog");
@@ -172,4 +199,114 @@ test("a failed camera restart preserves the replay and leaving warns the user", 
   await back;
   assert.equal(dialog.type(), "beforeunload");
   assert.equal(page.url(), baseURL + "/record");
+});
+
+test("mic activity and mute warning, front/rear switching and fallback", async (t) => {
+  const { page, click } = await open(t);
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const get = media.getUserMedia.bind(media);
+    media.enumerateDevices = async () => [{ kind: "videoinput" }, { kind: "videoinput" }];
+    window.tracks = [];
+    window.requested = [];
+    media.getUserMedia = async (opts) => {
+      const mode = opts.video.facingMode;
+      window.requested.push(mode);
+      if (window.failSwitch && mode.exact) throw new DOMException("Unavailable", "NotFoundError");
+      const stream = await get({ ...opts, video: true });
+      const video = stream.getVideoTracks()[0];
+      video.getSettings = () => ({ facingMode: mode.exact || mode.ideal });
+      window.tracks.push(stream.getTracks());
+      window.mic = stream.getAudioTracks()[0];
+      return stream;
+    };
+  });
+  await click("Turn on camera");
+  await page.getByText("Sound detected").waitFor();
+  await page.evaluate(() => {
+    window.mic.enabled = false;
+  });
+  await page.getByText(/Microphone muted/).waitFor();
+  await click("Switch camera");
+  await page.getByRole("button", { name: "Start recording" }).waitFor();
+  assert(await page.evaluate(() => window.tracks[0].every((track) => track.readyState === "ended")));
+  assert.equal(await page.evaluate(() => window.requested[1].exact), "environment");
+  assert(!(await page.getByLabel("Camera preview").getAttribute("class")).includes("-scale-x-100"));
+  await click("Switch camera");
+  await page.getByRole("button", { name: "Start recording" }).waitFor();
+  assert.equal(await page.evaluate(() => window.requested[2].exact), "user");
+  await page.evaluate(() => {
+    window.failSwitch = true;
+  });
+  await click("Switch camera");
+  await page.getByText(/previous camera is back/).waitFor();
+  await click("Turn off camera");
+  assert(await page.evaluate(() => window.tracks.flat().every((track) => track.readyState === "ended")));
+  assert.equal(await page.getByRole("meter").count(), 0);
+});
+
+test("offline mid-transfer resumes on the same URL after a confirmed chunk", async (t) => {
+  const { page, click } = await open(t);
+  // Add trailing test bytes so even a short clip spans several requests.
+  await page.evaluate(() => {
+    const NativeBlob = Blob;
+    window.Blob = class extends NativeBlob {
+      constructor(parts, opts) {
+        super(opts?.type?.startsWith("video/") ? [...parts, new Uint8Array(4500000)] : parts, opts);
+      }
+    };
+  });
+  await click("Turn on camera");
+  await click("Start recording");
+  await page.getByText(/0:02 \/ 2:00/).waitFor();
+  await click("Stop recording");
+  const url = "https://upload.invalid/chunks";
+  let sessions = 0;
+  await page.route("**/api/upload", (route) => {
+    sessions++;
+    return route.fulfill({ json: { uploadUrl: url } });
+  });
+  const ranges = [];
+  const chunk = 2 * 1024 * 1024;
+  let release;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  await page.route(url, async (route) => {
+    const range = route.request().headers()["content-range"];
+    ranges.push(range);
+    if (ranges.length === 2) {
+      await pending;
+      return route.abort();
+    }
+    const final = ranges.length === 5;
+    const accepted = ranges.length === 4 ? 2 * chunk : chunk;
+    return route.fulfill({
+      status: final ? 200 : 308,
+      headers: {
+        "access-control-allow-origin": baseURL,
+        "access-control-expose-headers": "Range",
+        Range: "bytes=0-" + (accepted - 1),
+      },
+    });
+  });
+  const second = page.waitForRequest(
+    (r) => r.url() === url && r.headers()["content-range"]?.startsWith("bytes " + chunk + "-"),
+  );
+  await click("Submit video");
+  await second;
+  await page.context().setOffline(true);
+  await page.getByText(/Upload will resume/).waitFor();
+  release();
+  await page.context().setOffline(false);
+  await page.waitForURL("**/thanks");
+  const total = Number(ranges[0].split("/")[1]);
+  assert.equal(sessions, 1);
+  assert.deepEqual(ranges, [
+    `bytes 0-${chunk - 1}/${total}`,
+    `bytes ${chunk}-${2 * chunk - 1}/${total}`,
+    `bytes */${total}`,
+    `bytes ${chunk}-${2 * chunk - 1}/${total}`,
+    `bytes ${2 * chunk}-${total - 1}/${total}`,
+  ]);
 });

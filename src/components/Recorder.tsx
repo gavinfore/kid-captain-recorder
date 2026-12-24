@@ -4,7 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import CheerIdeas from "./CheerIdeas";
-import { uploadVideo } from "./upload";
+import MicLevel from "./MicLevel";
+import { uploadVideo, type UploadSession } from "./upload";
+
+type Facing = "user" | "environment";
 
 type Status =
   | "idle" // camera off
@@ -63,6 +66,14 @@ export default function Recorder() {
   const chunksRef = useRef<Blob[]>([]);
   const playbackUrlRef = useRef<string | null>(null);
   const uploadRef = useRef<AbortController | null>(null);
+  const session = useRef<UploadSession>({ confirmed: 0 });
+  const retakeRef = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<MediaStream | null>(null);
+  const [facing, setFacing] = useState<Facing>("user");
+  const [canSwitch, setCanSwitch] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [download, setDownload] = useState("");
   const cameraRequest = useRef(0);
   const reviewRef = useRef<HTMLVideoElement>(null);
   const drawLoopRef = useRef<number | null>(null);
@@ -76,9 +87,21 @@ export default function Recorder() {
   const [error, setError] = useState("");
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  useEffect(() => {
+    const sync = () => setOffline(!navigator.onLine);
+    sync();
+    window.addEventListener("online", sync);
+    window.addEventListener("offline", sync);
+    return () => {
+      window.removeEventListener("online", sync);
+      window.removeEventListener("offline", sync);
+    };
+  }, []);
+
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    setPreview(null);
     if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
 
@@ -145,7 +168,7 @@ export default function Recorder() {
     setStatus(blob ? "recorded" : "idle");
   }
 
-  async function startCamera() {
+  async function startCamera(target: Facing = facing, switching = false) {
     if (!window.isSecureContext) {
       setError("Recording only works on a secure (https) connection.");
       return;
@@ -163,7 +186,11 @@ export default function Recorder() {
     const request = ++cameraRequest.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: {
+          facingMode: switching ? { exact: target } : { ideal: target },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       const video = videoRef.current;
@@ -182,9 +209,29 @@ export default function Recorder() {
       }
       video.srcObject = stream;
       await video.play();
-      if (request === cameraRequest.current) setStatus("previewing");
+      if (request !== cameraRequest.current) return;
+      const actual = stream.getVideoTracks()[0].getSettings().facingMode;
+      setFacing(actual === "environment" || actual === "user" ? actual : target);
+      setPreview(stream);
+      setStatus("previewing");
+      setCanSwitch(false);
+      navigator.mediaDevices
+        .enumerateDevices?.()
+        .then((devices) => {
+          if (stream === streamRef.current) {
+            setCanSwitch(devices.filter((device) => device.kind === "videoinput").length > 1);
+          }
+        })
+        .catch(() => {});
     } catch (e) {
       if (request !== cameraRequest.current) return;
+      if (switching && !(e instanceof DOMException && e.name === "NotAllowedError")) {
+        await startCamera(facing);
+        if (request + 1 === cameraRequest.current && streamRef.current) {
+          setError("Couldn’t switch cameras. Your previous camera is back on.");
+        }
+        return;
+      }
       returnToTake();
       setError(cameraErrorMessage(e));
     }
@@ -283,6 +330,9 @@ export default function Recorder() {
       const url = URL.createObjectURL(recorded);
       playbackUrlRef.current = url;
       if (reviewRef.current) reviewRef.current.src = url;
+      setDownload(url);
+      session.current = { confirmed: 0 };
+      setProgress(0);
       setBlob(recorded);
       setStatus("recorded");
     };
@@ -309,15 +359,16 @@ export default function Recorder() {
   }, [status]);
 
   async function submit() {
-    if (!blob || uploadRef.current) return;
+    if (!blob || uploadRef.current || !navigator.onLine) return;
     reviewRef.current?.pause();
     const controller = new AbortController();
     uploadRef.current = controller;
     setError("");
-    setProgress(0);
+    setRetrying(false);
+    setProgress(Math.floor((100 * session.current.confirmed) / blob.size));
     setStatus("uploading");
     try {
-      await uploadVideo(blob, controller.signal, setProgress);
+      await uploadVideo(blob, session.current, controller.signal, setProgress, setRetrying);
       if (controller !== uploadRef.current) return;
       router.replace("/thanks");
     } catch {
@@ -347,7 +398,7 @@ export default function Recorder() {
           playsInline
           hidden={review}
           aria-label="Camera preview"
-          className="absolute inset-0 h-full w-full -scale-x-100 object-cover"
+          className={`absolute inset-0 h-full w-full object-cover ${facing === "user" ? "-scale-x-100" : ""}`}
         />
         <video
           ref={reviewRef}
@@ -390,6 +441,14 @@ export default function Recorder() {
         </div>
       )}
 
+      {preview && <MicLevel stream={preview} />}
+      {offline && (
+        <p role="status" className="rounded-xl bg-amber-50 p-3 text-amber-900">
+          {status === "uploading"
+            ? "You’re offline. Keep this tab open. Upload will resume when you reconnect."
+            : "You’re offline. You can still record and download. Reconnect to submit."}
+        </p>
+      )}
       <div aria-live="polite" className="space-y-1">
         {status === "previewing" && (
           <p className="text-slate-600">
@@ -408,8 +467,14 @@ export default function Recorder() {
         {status === "uploading" && (
           <div className="space-y-2">
             <p>
-              {progress === 100 ? "Confirming upload…" : `Uploading… ${progress}%`} Please keep this page
-              open.
+              {offline
+                ? "Upload paused"
+                : retrying
+                  ? "Checking upload progress…"
+                  : progress === 100
+                    ? "Confirming upload…"
+                    : `Uploading… ${progress}%`}{" "}
+              Please keep this page open.
             </p>
             <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
               <div className="h-full bg-captain transition-all" style={{ width: `${progress}%` }} />
@@ -425,7 +490,11 @@ export default function Recorder() {
 
       <div className="flex flex-wrap justify-center gap-3">
         {(status === "idle" || status === "starting") && (
-          <button onClick={startCamera} disabled={status === "starting"} className={`${btn} bg-captain`}>
+          <button
+            onClick={() => startCamera()}
+            disabled={status === "starting"}
+            className={`${btn} bg-captain`}
+          >
             Turn on camera
           </button>
         )}
@@ -439,6 +508,14 @@ export default function Recorder() {
             <button onClick={startCountdown} className={`${btn} bg-coral`}>
               Start recording
             </button>
+            {canSwitch && (
+              <button
+                onClick={() => startCamera(facing === "user" ? "environment" : "user", true)}
+                className={`${btn} bg-captain`}
+              >
+                Switch camera
+              </button>
+            )}
             <button onClick={returnToTake} className={`${btn} bg-slate-600`}>
               {blob ? "Keep previous take" : "Turn off camera"}
             </button>
@@ -462,10 +539,23 @@ export default function Recorder() {
         )}
         {status === "recorded" && (
           <>
-            <button onClick={startCamera} className={`${btn} bg-slate-500`}>
+            <button
+              onClick={() => {
+                reviewRef.current?.pause();
+                retakeRef.current?.showModal();
+              }}
+              className={`${btn} bg-slate-500`}
+            >
               Record again
             </button>
-            <button onClick={submit} className={`${btn} bg-captain`}>
+            <a
+              className="rounded-full border border-captain px-6 py-3 font-semibold text-captain hover:bg-sand"
+              href={download}
+              download={`kid-captain.${blob?.type.startsWith("video/mp4") ? "mp4" : "webm"}`}
+            >
+              Download recording
+            </a>
+            <button disabled={offline} onClick={submit} className={`${btn} bg-captain`}>
               Submit video
             </button>
           </>
@@ -476,6 +566,34 @@ export default function Recorder() {
           </button>
         )}
       </div>
+      <dialog
+        ref={retakeRef}
+        aria-labelledby="retake-title"
+        aria-describedby="retake-info"
+        className="m-auto w-[90%] max-w-md space-y-4 rounded-3xl bg-white p-6 shadow-lg backdrop:bg-black/50"
+      >
+        <h2 id="retake-title" className="text-xl font-bold text-captain">
+          Record another take?
+        </h2>
+        <p id="retake-info">
+          Your current video will be replaced when you finish a new recording. Download it first if you
+          want to keep both.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          <button className={`${btn} bg-captain`} onClick={() => retakeRef.current?.close()}>
+            Keep video
+          </button>
+          <button
+            className={`${btn} bg-slate-600`}
+            onClick={() => {
+              retakeRef.current?.close();
+              void startCamera();
+            }}
+          >
+            Start retake
+          </button>
+        </div>
+      </dialog>
       {(status === "idle" || status === "starting" || status === "previewing") && (
         <>
           <p className="text-center text-sm text-slate-600">
