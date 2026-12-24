@@ -17,8 +17,14 @@ Built with Next.js, hosted on Vercel, videos stored in Mux.
 | `src/app/api/upload/route.ts` | Creates a Mux direct upload URL | Shree |
 | `src/app/thanks/page.tsx` | Confirmation page | Jason/Lorena |
 
+## Existing videos
+
+Choose an MP4, MOV or WebM up to 500 MB. The browser checks for playable video, an identifiable audio track and a duration of at most 120 seconds. A rejected replacement keeps the previous selection. No camera access is needed. Portrait clips retain their original framing. Only Submit sends the file.
+
+These checks run in the browser. Before publishing user submissions, verify duration and tracks again on the resulting Mux asset in the backend. Test phone codecs on target browsers.
+
 ## How upload works
-Browser records video -> asks `/api/upload` for a one-time Mux URL -> uploads the file straight to Mux.
+Browser records or validates a local video -> asks `/api/upload` for a one-time Mux URL -> uploads the file straight to Mux.
 Video never goes through Vercel (Vercel functions reject request bodies over 4.5 MB).
 
 ## Setting up Mux (Shree)

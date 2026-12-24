@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import CheerIdeas from "./CheerIdeas";
+import { checkVideo } from "./checkVideo";
 import MicLevel from "./MicLevel";
 import { uploadVideo, type UploadSession } from "./upload";
 
@@ -66,6 +67,9 @@ export default function Recorder() {
   const chunksRef = useRef<Blob[]>([]);
   const playbackUrlRef = useRef<string | null>(null);
   const uploadRef = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const validation = useRef<AbortController | null>(null);
+  const [checking, setChecking] = useState(false);
   const session = useRef<UploadSession>({ confirmed: 0 });
   const retakeRef = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<MediaStream | null>(null);
@@ -81,6 +85,7 @@ export default function Recorder() {
 
   const [status, setStatus] = useState<Status>("idle");
   const [blob, setBlob] = useState<Blob | null>(null);
+  const imported = !!blob && blob instanceof File;
   const [seconds, setSeconds] = useState(0);
   const [countdown, setCountdown] = useState(COUNTDOWN_SECONDS);
   const [progress, setProgress] = useState(0);
@@ -128,6 +133,7 @@ export default function Recorder() {
       stopDrawing();
       stopCamera();
       clearPlayback();
+      validation.current?.abort();
       uploadRef.current?.abort();
       uploadRef.current = null;
     },
@@ -326,20 +332,45 @@ export default function Recorder() {
         setStatus(blob ? "recorded" : "idle");
         return;
       }
-      clearPlayback();
-      const url = URL.createObjectURL(recorded);
-      playbackUrlRef.current = url;
-      if (reviewRef.current) reviewRef.current.src = url;
-      setDownload(url);
-      session.current = { confirmed: 0 };
-      setProgress(0);
-      setBlob(recorded);
-      setStatus("recorded");
+      reviewTake(recorded);
     };
     recorderRef.current = recorder;
     setSeconds(0);
     recorder.start(1000); // collect data every second so nothing is lost if the tab hiccups
     setStatus("recording");
+  }
+
+  function reviewTake(recorded: Blob) {
+    clearPlayback();
+    const url = URL.createObjectURL(recorded);
+    playbackUrlRef.current = url;
+    if (reviewRef.current) reviewRef.current.src = url;
+    setDownload(url);
+    session.current = { confirmed: 0 };
+    setProgress(0);
+    setBlob(recorded);
+    setStatus("recorded");
+  }
+
+  async function chooseVideo(file: File) {
+    const controller = new AbortController();
+    validation.current = controller;
+    setChecking(true);
+    setError("");
+    reviewRef.current?.pause();
+    try {
+      await checkVideo(file, MAX_SECONDS, controller.signal);
+      if (!controller.signal.aborted) reviewTake(file);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setError(
+          (cause instanceof Error ? cause.message : "Choose a different video.") +
+            (blob ? " Your previous video is still selected." : ""),
+        );
+    } finally {
+      if (!controller.signal.aborted) setChecking(false);
+      validation.current = null;
+    }
   }
 
   function stopRecording() {
@@ -406,7 +437,7 @@ export default function Recorder() {
           controls
           hidden={!review}
           aria-label="Recorded video"
-          className="absolute inset-0 h-full w-full object-cover"
+          className="absolute inset-0 h-full w-full object-contain"
         />
 
         {(status === "idle" || status === "starting") && (
@@ -446,7 +477,7 @@ export default function Recorder() {
         <p role="status" className="rounded-xl bg-amber-50 p-3 text-amber-900">
           {status === "uploading"
             ? "You’re offline. Keep this tab open. Upload will resume when you reconnect."
-            : "You’re offline. You can still record and download. Reconnect to submit."}
+            : "You’re offline. You can still record or choose a video. Reconnect to submit."}
         </p>
       )}
       <div aria-live="polite" className="space-y-1">
@@ -461,7 +492,11 @@ export default function Recorder() {
         )}
         {status === "recorded" && !error && (
           <p className="text-slate-600">
-            Watch your video. If you&apos;re happy with it, submit it, or record again.
+            {imported ? (
+              "Check your video and sound before submitting."
+            ) : (
+              <>Watch your video. If you&apos;re happy with it, submit it, or record again.</>
+            )}
           </p>
         )}
         {status === "uploading" && (
@@ -488,7 +523,24 @@ export default function Recorder() {
         )}
       </div>
 
-      <div className="flex flex-wrap justify-center gap-3">
+      <input
+        type="file"
+        ref={fileInput}
+        hidden
+        aria-label="Video file"
+        accept=".mp4,.mov,.webm,video/mp4,video/quicktime,video/webm"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void chooseVideo(file);
+        }}
+      />
+      {checking && (
+        <p role="status" className="text-center">
+          Checking video length and sound…
+        </p>
+      )}
+      <fieldset disabled={checking} className="flex min-w-0 flex-wrap justify-center gap-3">
         {(status === "idle" || status === "starting") && (
           <button
             onClick={() => startCamera()}
@@ -496,6 +548,14 @@ export default function Recorder() {
             className={`${btn} bg-captain`}
           >
             Turn on camera
+          </button>
+        )}
+        {(status === "idle" || (status === "recorded" && imported)) && (
+          <button
+            onClick={() => fileInput.current?.click()}
+            className="rounded-full border border-captain px-6 py-3 font-semibold text-captain hover:bg-sand disabled:opacity-50"
+          >
+            {imported ? "Choose another video" : "Upload existing video"}
           </button>
         )}
         {status === "starting" && (
@@ -546,15 +606,17 @@ export default function Recorder() {
               }}
               className={`${btn} bg-slate-500`}
             >
-              Record again
+              {imported ? "Record instead" : "Record again"}
             </button>
-            <a
-              className="rounded-full border border-captain px-6 py-3 font-semibold text-captain hover:bg-sand"
-              href={download}
-              download={`kid-captain.${blob?.type.startsWith("video/mp4") ? "mp4" : "webm"}`}
-            >
-              Download recording
-            </a>
+            {!imported && (
+              <a
+                className="rounded-full border border-captain px-6 py-3 font-semibold text-captain hover:bg-sand"
+                href={download}
+                download={`kid-captain.${blob?.type.startsWith("video/mp4") ? "mp4" : "webm"}`}
+              >
+                Download recording
+              </a>
+            )}
             <button disabled={offline} onClick={submit} className={`${btn} bg-captain`}>
               Submit video
             </button>
@@ -565,7 +627,12 @@ export default function Recorder() {
             Cancel upload
           </button>
         )}
-      </div>
+      </fieldset>
+      {(status === "idle" || (status === "recorded" && imported)) && (
+        <p className="text-center text-sm text-slate-600">
+          MP4, MOV or WebM with sound · Up to 2 minutes · 500 MB max
+        </p>
+      )}
       <dialog
         ref={retakeRef}
         aria-labelledby="retake-title"
@@ -576,8 +643,14 @@ export default function Recorder() {
           Record another take?
         </h2>
         <p id="retake-info">
-          Your current video will be replaced when you finish a new recording. Download it first if you
-          want to keep both.
+          {imported ? (
+            "Your selected file will stay on your device. You can return to it until you finish a new recording."
+          ) : (
+            <>
+              Your current video will be replaced when you finish a new recording. Download it first if
+              you want to keep both.
+            </>
+          )}
         </p>
         <div className="flex flex-wrap gap-3">
           <button className={`${btn} bg-captain`} onClick={() => retakeRef.current?.close()}>

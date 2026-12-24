@@ -310,3 +310,71 @@ test("offline mid-transfer resumes on the same URL after a confirmed chunk", asy
     `bytes ${2 * chunk}-${total - 1}/${total}`,
   ]);
 });
+
+test("existing video validates before replacement, needs no camera and submits the original bytes", async (t) => {
+  const { page, click } = await open(t);
+  // Make a saved WebM using Chromium's fake devices, then deny all camera requests.
+  const saved = await page.evaluate(async () => {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+    const result = new Promise((resolve) => {
+      recorder.ondataavailable = (e) => resolve(e.data);
+    });
+    recorder.start();
+    setTimeout(() => recorder.stop(), 2000);
+    const blob = await result;
+    stream.getTracks().forEach((track) => track.stop());
+    window.cameraCalls = 0;
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.cameraCalls++;
+      throw Error("blocked");
+    };
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  });
+  const clip = { name: "saved.webm", mimeType: "video/webm", buffer: Buffer.from(saved) };
+  let requests = 0;
+  const uploadUrl = "https://upload.invalid/import";
+  await page.route("**/api/upload", (route) => {
+    requests++;
+    return route.fulfill({ json: { uploadUrl } });
+  });
+  const select = async (label, file) => {
+    const opening = page.waitForEvent("filechooser");
+    await click(label);
+    await (await opening).setFiles(file);
+    await page.getByText(/Checking video length/).waitFor({ state: "hidden" });
+  };
+  await select("Upload existing video", { ...clip, buffer: Buffer.from("invalid") });
+  await page.getByText(/couldn’t read/).waitFor();
+  await select("Upload existing video", clip);
+  const replay = page.getByLabel("Recorded video");
+  await replay.waitFor();
+  assert.equal(await page.getByText("Download recording").count(), 0);
+  const setLength = (duration) =>
+    page.evaluate((n) => {
+      Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+        configurable: true,
+        get: () => n,
+      });
+    }, duration);
+  await setLength(120);
+  const original = await replay.getAttribute("src");
+  await select("Choose another video", clip);
+  const accepted = await replay.getAttribute("src");
+  assert.notEqual(original, accepted);
+  await setLength(120.001);
+  await select("Choose another video", clip);
+  await page.getByText(/longer than 2 minutes/).waitFor();
+  assert.equal(await replay.getAttribute("src"), accepted);
+  assert.equal(await page.evaluate(() => window.cameraCalls), 0);
+  assert.equal(requests, 0);
+  let sent;
+  await page.route(uploadUrl, (route) => {
+    sent = route.request().postDataBuffer();
+    return route.fulfill({ status: 200, headers: { "access-control-allow-origin": baseURL } });
+  });
+  await click("Submit video");
+  await page.waitForURL("**/thanks");
+  assert.equal(requests, 1);
+  assert(sent?.equals(clip.buffer));
+});

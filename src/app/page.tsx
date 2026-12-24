@@ -1,6 +1,6 @@
 const steps = [
-  { title: "Turn on your camera", text: "Allow camera and microphone when your browser asks." },
-  { title: "Record your message", text: "You have up to 2 minutes. You can record again as many times as you like." },
+  { title: "Choose how to share", text: "Record here or choose a video from your device." },
+  { title: "Keep it short", text: "Your video can be up to 2 minutes long. Make sure we can hear you." },
   { title: "Send it", text: "Watch your video, and press Submit when you're happy with it." },
 ];
 
