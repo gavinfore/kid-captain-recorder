@@ -1,9 +1,6 @@
-import Link from "next/link";
-
-// Landing page. Pranika's design can replace this copy and styling.
 const steps = [
-  { title: "Turn on your camera", text: "Allow camera and microphone when your browser asks." },
-  { title: "Record your message", text: "You have up to 2 minutes. You can record again as many times as you like." },
+  { title: "Choose how to share", text: "Record here or choose a video from your device." },
+  { title: "Keep it short", text: "Your video can be up to 2 minutes long. Make sure we can hear you." },
   { title: "Send it", text: "Watch your video, and press Submit when you're happy with it." },
 ];
 
@@ -14,15 +11,14 @@ export default function Home() {
         <p className="inline-block rounded-full bg-sun px-3 py-1 text-sm font-semibold text-captain">Kid Captain</p>
         <h1 className="text-4xl font-extrabold leading-tight sm:text-5xl">Share your Kid Captain story</h1>
         <p className="max-w-xl text-lg text-white/85">
-          Placeholder copy. Explain what the recording is for and who will see it.
+          Share a favorite memory or a few words of encouragement. You can watch your video and try again before sending it.
         </p>
-        <Link
+        <a
           href="/record"
-          className="inline-flex items-center gap-2 rounded-full bg-coral px-7 py-4 text-lg font-semibold text-white shadow transition hover:brightness-110"
+          className="inline-flex items-center gap-2 rounded-full bg-sun px-7 py-4 text-lg font-semibold text-captain shadow transition hover:brightness-110"
         >
-          <span className="h-3 w-3 rounded-full bg-white" aria-hidden />
-          Start recording
-        </Link>
+          Get started <span aria-hidden="true">→</span>
+        </a>
       </div>
 
       <ol className="grid gap-4 sm:grid-cols-3">

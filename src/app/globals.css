@@ -20,3 +20,27 @@ body {
     transition: none !important;
   }
 }
+
+.camera-frame {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+
+.camera-frame[data-frame="portrait"] {
+  aspect-ratio: 3 / 4;
+  max-width: 42svh;
+}
+
+/* Only the live preview follows orientation. Recorded takes keep their shape. */
+@media (pointer: coarse) and (max-width: 767px) and (orientation: portrait) {
+  .camera-frame[data-frame="auto"] {
+    aspect-ratio: 3 / 4;
+    max-width: 42svh;
+  }
+}
+
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  .camera-frame:not([data-frame="portrait"]) {
+    max-width: 92svh;
+  }
+}
