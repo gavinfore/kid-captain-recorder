@@ -1,6 +1,6 @@
 # Kid Captain Recorder
 
-Starter site for the Scheyer Family Kid Captain Program recording feature (Technify).
+Video submission site for the Scheyer Family Kid Captain Program recording feature (Technify).
 Built with Next.js, hosted on Vercel, videos stored in Mux.
 
 ## Run it locally
@@ -11,7 +11,7 @@ Built with Next.js, hosted on Vercel, videos stored in Mux.
 ## What's here
 | Path | What it is | Owner |
 | --- | --- | --- |
-| `src/app/page.tsx` | Landing page (placeholder copy) | Pranika (design), Jason/Lorena |
+| `src/app/page.tsx` | Video cheer landing page | Pranika (design), Jason/Lorena |
 | `src/app/record/page.tsx` | Record page | Jason/Lorena |
 | `src/components/Recorder.tsx` | Working in-browser recorder: camera preview, record, stop, re-record, submit | Jason/Lorena |
 | `src/app/api/upload/route.ts` | Creates a Mux direct upload URL | Shree |
@@ -23,7 +23,7 @@ Browser records video -> asks `/api/upload` for a one-time Mux URL -> uploads th
 Video never goes through Vercel (Vercel functions reject request bodies over 4.5 MB).
 
 ## Setting up Mux (Shree)
-Until this is done, recording works but **Submit fails** with "Mux is not configured yet", and no videos are saved.
+Until this is done, recording works but **Send video** returns a retry message, and no videos are saved.
 
 **1. Create an access token in Mux**
 1. Log in to https://dashboard.mux.com and pick the environment at the top (use **Production** for the real site).
@@ -37,15 +37,15 @@ In Vercel, open the project > **Settings > Environment Variables** and add:
 
 | Name | Value | Environments |
 | --- | --- | --- |
-| `MUX_TOKEN_ID` | Token ID from step 1 | Production, Preview, Development |
-| `MUX_TOKEN_SECRET` | Secret Key from step 1 | Production, Preview, Development |
+| `MUX_TOKEN_ID` | Token ID from step 1 | Use separate test and production credentials |
+| `MUX_TOKEN_SECRET` | Secret Key from step 1 | Use separate test and production credentials |
 | `APP_URL` | The real site URL, e.g. `https://kid-captain-recorder.vercel.app` (no slash at the end) | Production |
 
-Leave `APP_URL` off Preview: preview links have their own URLs, and when it isn't set uploads are allowed from any site, which is fine for testing.
+Leave `APP_URL` unset for previews and local development to use the request origin. This origin check does not authenticate contributors. Keep production credentials out of untrusted builds.
 
 **3. Redeploy and test**
 1. Vercel only picks up new variables on the next deploy: go to **Deployments**, click **...** on the latest one, and choose **Redeploy**.
-2. Open the site, record a short video, and press **Submit**. You should land on the thank-you page.
+2. Open the site, record a short video, and press **Send video**. You should land on the thank-you page.
 3. In the Mux dashboard, open **Video > Assets**. The new video should be there, with a **signed** playback policy (private).
 
 **For local testing:** put the same two keys in `.env.local` (never commit that file).
@@ -58,9 +58,24 @@ Leave `APP_URL` off Preview: preview links have their own URLs, and when it isn'
 - Secrets (Mux keys) go in Vercel > Project > Settings > Environment Variables. Never commit them.
 
 ## Next steps
-- [x] Jason/Lorena: test the recorder on Chrome, Safari, and iPhone
+- [ ] Recheck the redesigned recorder on desktop Chrome, Safari and a real iPhone
 - [ ] Shree: add Mux keys in Vercel, confirm uploads land in Mux, set `APP_URL`
 - [ ] Pranika: apply designs to landing, record, and thanks pages
 - [ ] Add login before real families use it (who can record, who can watch: confirm with Ryan)
 - [ ] Build the admin page with signed playback
 - [ ] Apply any requirements from the Duke Hospital privacy review
+
+## Recorder checks
+
+Run `npm ci`, `npx playwright install chromium`, and `npm run build`.
+Start the server with `npm start -- -H 127.0.0.1`, then run `npm run test:recorder`
+in another terminal. Chromium uses fake camera and microphone tracks. The suite
+intercepts upload requests and does not need Mux credentials. Set `CHROMIUM_PATH`
+to use a local Chromium executable.
+
+The prompts are optional and stay in the browser. A take lives in memory only.
+Retaking keeps the previous video until a new nonempty recording finishes.
+Canceling a transfer cannot retract data already received by Mux. Before launch,
+test interrupted uploads and verify receipt in a dedicated Mux test environment
+using non-personal footage. Confirm contributor eligibility, consent, moderation,
+access controls, retention and abuse prevention with the program team.

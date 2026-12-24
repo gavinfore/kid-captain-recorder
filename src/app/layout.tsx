@@ -1,42 +1,32 @@
-import type { Metadata, Viewport } from "next";
-import Link from "next/link";
+import type { Metadata } from "next";
+import "@fontsource-variable/dm-sans/index.css";
+import "@fontsource/barlow-condensed/latin-800-italic.css";
 import "./globals.css";
+import Help from "@/components/Help";
 
 export const metadata: Metadata = {
-  title: "Kid Captain Recorder",
-  description: "Record a video message for the Scheyer Family Kid Captain Program",
-};
-
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  themeColor: "#0b3d91",
+  title: "Kid Captain | Video messages",
+  description: "Record a video cheer for the Scheyer Family Kid Captain Program.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="flex min-h-full flex-col bg-sand text-slate-900">
-        <header className="bg-captain text-white">
-          <nav className="mx-auto flex max-w-4xl items-center justify-between px-5 py-4">
-            <Link href="/" className="flex items-center gap-2 text-lg font-bold">
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-sun text-captain" aria-hidden>
-                ★
-              </span>
-              Kid Captain
-            </Link>
-            <div className="flex gap-5 text-sm font-medium text-white/85">
-              <Link href="/record" className="hover:text-white">
-                Record
-              </Link>
-              <Link href="/admin" className="hover:text-white">
-                Admin
-              </Link>
-            </div>
-          </nav>
+    <html lang="en">
+      <body>
+        <header className="wrap">
+          {/* A full navigation lets beforeunload protect an unsent video. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a className="brand" href="/" aria-label="Kid Captain home">
+            <svg width="42" height="42" viewBox="0 0 44 44" aria-hidden="true">
+              <circle cx="22" cy="22" r="21" fill="currentColor" />
+              <path fill="#ffd347" d="M22 5l4 12h13l-10 7 4 13 -11 -8 -11 8 4 -13 -10 -7h13Z" />
+            </svg>
+            Kid Captain
+          </a>
+          <Help />
         </header>
-        <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-8 sm:py-12">{children}</main>
-        <footer className="py-6 text-center text-xs text-slate-500">Scheyer Family Kid Captain Program</footer>
+        <main>{children}</main>
+        <footer className="wrap">Scheyer Family Kid Captain Program</footer>
       </body>
     </html>
   );

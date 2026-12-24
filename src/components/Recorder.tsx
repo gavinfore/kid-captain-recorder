@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import CheerIdeas from "./CheerIdeas";
+import { uploadVideo } from "./upload";
+
 type Status =
   | "idle" // camera off
   | "starting" // waiting for camera permission
@@ -59,7 +62,9 @@ export default function Recorder() {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const playbackUrlRef = useRef<string | null>(null);
-  const xhrRef = useRef<XMLHttpRequest | null>(null);
+  const uploadRef = useRef<AbortController | null>(null);
+  const cameraRequest = useRef(0);
+  const reviewRef = useRef<HTMLVideoElement>(null);
   const drawLoopRef = useRef<number | null>(null);
   const canvasTrackRef = useRef<MediaStreamTrack | null>(null);
 
@@ -74,6 +79,7 @@ export default function Recorder() {
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
   }, []);
 
   const stopDrawing = useCallback(() => {
@@ -92,23 +98,52 @@ export default function Recorder() {
   useEffect(
     () => () => {
       if (countdownTimerRef.current) clearInterval(countdownTimerRef.current);
-      if (recorderRef.current?.state === "recording") recorderRef.current.stop();
+      cameraRequest.current++;
+      const active = recorderRef.current;
+      recorderRef.current = null;
+      if (active?.state === "recording") active.stop();
       stopDrawing();
       stopCamera();
       clearPlayback();
-      xhrRef.current?.abort();
+      uploadRef.current?.abort();
+      uploadRef.current = null;
     },
     [stopDrawing, stopCamera, clearPlayback],
   );
 
   // Warn before closing the tab if there's an unsent recording or an upload in progress.
   useEffect(() => {
-    const busy = status === "recording" || status === "recorded" || status === "uploading";
+    const busy = status === "recording" || !!blob;
     if (!busy) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [status]);
+  }, [status, blob]);
+
+  // A background tab can freeze canvas frames while the microphone keeps recording.
+  useEffect(() => {
+    function handleVisibility() {
+      if (!document.hidden) return;
+      if (status === "recording") {
+        stopRecording();
+        setError("Recording stopped when you left the tab. Check your video before sending.");
+      } else if (status === "countdown" || status === "starting" || status === "previewing") {
+        cameraRequest.current++;
+        cancelCountdown();
+        stopCamera();
+        setStatus(blob ? "recorded" : "idle");
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [status, blob, stopCamera]);
+
+  function returnToTake() {
+    cameraRequest.current++;
+    cancelCountdown();
+    stopCamera();
+    setStatus(blob ? "recorded" : "idle");
+  }
 
   async function startCamera() {
     if (!window.isSecureContext) {
@@ -116,32 +151,42 @@ export default function Recorder() {
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("This browser can't record video. Please use a recent version of Chrome, Safari, Edge, or Firefox.");
+      setError(
+        "This browser can't record video. Please use a recent version of Chrome, Safari, Edge, or Firefox.",
+      );
       return;
     }
     setError("");
     setStatus("starting");
     stopCamera(); // never hold two camera streams at once
-    clearPlayback();
+    reviewRef.current?.pause();
+    const request = ++cameraRequest.current;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-      streamRef.current = stream;
       const video = videoRef.current;
-      if (video) {
-        video.removeAttribute("src");
-        video.srcObject = stream;
-        video.muted = true; // avoid echo while previewing
-        video.controls = false;
-        await video.play().catch(() => { }); // some browsers reject play() harmlessly
+      if (!video || request !== cameraRequest.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
-      setStatus("previewing");
+      streamRef.current = stream;
+      for (const track of stream.getTracks()) {
+        track.onended = () => {
+          if (stream !== streamRef.current) return;
+          setError("Camera or microphone disconnected. Check your devices and try again.");
+          if (recorderRef.current) stopRecording();
+          else returnToTake();
+        };
+      }
+      video.srcObject = stream;
+      await video.play();
+      if (request === cameraRequest.current) setStatus("previewing");
     } catch (e) {
-      stopCamera();
+      if (request !== cameraRequest.current) return;
+      returnToTake();
       setError(cameraErrorMessage(e));
-      setStatus("idle");
     }
   }
 
@@ -156,7 +201,14 @@ export default function Recorder() {
       setCountdown(left);
       if (left <= 0) {
         cancelCountdown();
-        startRecording();
+        try {
+          startRecording();
+        } catch {
+          recorderRef.current = null;
+          stopDrawing();
+          returnToTake();
+          setError("Recording could not start. Please try again in another browser.");
+        }
       }
     }, 1000);
   }
@@ -199,35 +251,38 @@ export default function Recorder() {
     const recordStream = new MediaStream([...canvasStream.getVideoTracks(), ...stream.getAudioTracks()]);
 
     const mimeType = pickMimeType();
-    let recorder: MediaRecorder;
-    try {
-      recorder = new MediaRecorder(recordStream, {
-        ...(mimeType ? { mimeType } : {}),
-        videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
-      });
-    } catch {
+    const recorder = new MediaRecorder(recordStream, {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
+    });
+    recorder.onerror = () => {
+      if (recorder !== recorderRef.current) return;
+      recorderRef.current = null;
       stopDrawing();
-      setError("This browser couldn't start recording. Please try a different browser.");
-      setStatus("previewing");
-      return;
-    }
+      returnToTake();
+      setError("Recording was interrupted. Please try again.");
+    };
     recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunksRef.current.push(e.data);
+      if (recorder === recorderRef.current && e.data.size > 0) chunksRef.current.push(e.data);
     };
     recorder.onstop = () => {
-      const recorded = new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || "video/webm" });
+      if (recorder !== recorderRef.current) return;
+      recorderRef.current = null;
+      const recorded = new Blob(chunksRef.current, {
+        type: recorder.mimeType || mimeType || "video/webm",
+      });
       stopDrawing();
       stopCamera(); // turn the camera light off while reviewing
+      chunksRef.current = [];
+      if (!recorded.size) {
+        setError("No video was captured. Try recording again.");
+        setStatus(blob ? "recorded" : "idle");
+        return;
+      }
       clearPlayback();
       const url = URL.createObjectURL(recorded);
       playbackUrlRef.current = url;
-      const video = videoRef.current;
-      if (video) {
-        video.srcObject = null;
-        video.src = url;
-        video.muted = false;
-        video.controls = true;
-      }
+      if (reviewRef.current) reviewRef.current.src = url;
       setBlob(recorded);
       setStatus("recorded");
     };
@@ -253,172 +308,161 @@ export default function Recorder() {
     return () => clearInterval(id);
   }, [status]);
 
-  async function reRecord() {
-    setBlob(null);
-    setProgress(0);
-    await startCamera();
-  }
-
-  // Upload with XMLHttpRequest because fetch() can't report upload progress.
-  function putWithProgress(url: string, body: Blob) {
-    return new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhrRef.current = xhr;
-      xhr.open("PUT", url);
-      xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) setProgress(Math.round((e.loaded / e.total) * 100));
-      };
-      xhr.onload = () =>
-        xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload failed (${xhr.status})`));
-      xhr.onerror = () => reject(new Error("Network error while uploading. Check your connection and try again."));
-      xhr.onabort = () => reject(new Error("Upload was cancelled."));
-      xhr.send(body);
-    });
-  }
-
   async function submit() {
-    if (!blob) return;
+    if (!blob || uploadRef.current) return;
+    reviewRef.current?.pause();
+    const controller = new AbortController();
+    uploadRef.current = controller;
     setError("");
     setProgress(0);
     setStatus("uploading");
     try {
-      // 1. Ask our API for a one-time Mux upload URL.
-      const res = await fetch("/api/upload", { method: "POST" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.uploadUrl) throw new Error(data.error ?? "Upload setup failed. Please try again.");
-
-      // 2. Send the video straight to Mux (not through Vercel).
-      await putWithProgress(data.uploadUrl, blob);
-
-      clearPlayback();
-      router.push("/thanks");
-    } catch (e) {
-      // Keep the recording so the family can retry without re-recording.
-      setError(e instanceof Error ? e.message : "Upload failed. Please try again.");
+      await uploadVideo(blob, controller.signal, setProgress);
+      if (controller !== uploadRef.current) return;
+      router.replace("/thanks");
+    } catch {
+      if (controller !== uploadRef.current) return;
+      setError(
+        controller.signal.aborted
+          ? "Upload canceled. Your video is still here."
+          : "We couldn’t confirm your upload. Keep this page open to retry with the same video.",
+      );
       setStatus("recorded");
     } finally {
-      xhrRef.current = null;
+      if (controller === uploadRef.current) uploadRef.current = null;
     }
   }
 
-  function cancelUpload() {
-    xhrRef.current?.abort();
-  }
-
-  const live = status === "previewing" || status === "countdown" || status === "recording";
+  const review = status === "recorded" || status === "uploading";
+  const off = status === "idle" || status === "starting";
   const remaining = MAX_SECONDS - seconds;
-  const btn =
-    "rounded-full px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+  const step = review ? 3 : off ? 1 : 2;
+  const guidance = {
+    idle: "Allow camera and microphone access to see a preview. Recording starts only when you’re ready.",
+    starting: "Choose Allow in your browser to turn on the camera and microphone.",
+    previewing:
+      "Center yourself in the frame. You'll get a three-second countdown before recording starts.",
+    countdown: "Look at the camera and get ready to cheer!",
+    recording: "Keep this tab open and in view. Your recording will stop automatically at two minutes.",
+    recorded:
+      "Watch your video and check the sound. Leave out names, contact information and medical details.",
+    uploading: "Keep this page open until the program receives your video.",
+  };
 
   return (
-    <div className="space-y-4">
-      <div className="relative aspect-video overflow-hidden rounded-2xl bg-black">
-        <video
-          ref={videoRef}
-          playsInline
-          // Mirror the live preview so it feels like a mirror; the saved video is not mirrored.
-          className={`absolute inset-0 h-full w-full object-cover ${live ? "-scale-x-100" : ""}`}
-        />
-
-        {(status === "idle" || status === "starting") && (
-          <div className="absolute inset-0 flex items-center justify-center p-6 text-center text-white/80">
-            {status === "starting" ? "Starting camera..." : "Your camera is off."}
-          </div>
-        )}
-
-        {status === "countdown" && countdown > 0 && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-            <span className="text-8xl font-bold text-white drop-shadow-lg">{countdown}</span>
-          </div>
-        )}
-
-        {status === "recording" && (
-          <div className="absolute left-3 top-3 flex items-center gap-2 rounded-full bg-black/60 px-3 py-1 font-mono text-sm text-white">
-            <span className="h-3 w-3 animate-pulse rounded-full bg-red-500" aria-hidden />
-            REC {formatTime(seconds)} / {formatTime(MAX_SECONDS)}
-          </div>
-        )}
-      </div>
-
-      {status === "recording" && (
-        <div className="h-2 w-full overflow-hidden rounded bg-slate-200" aria-hidden>
-          <div
-            className={`h-full transition-all ${remaining <= WARN_SECONDS ? "bg-sun" : "bg-coral"}`}
-            style={{ width: `${(seconds / MAX_SECONDS) * 100}%` }}
-          />
-        </div>
-      )}
-
-      <div aria-live="polite" className="space-y-1">
-        {status === "previewing" && (
-          <p className="text-slate-600">
-            You have up to {MAX_SECONDS / 60} minutes. Find a quiet, well-lit spot and press Start when you&apos;re
-            ready.
-          </p>
-        )}
-        {status === "recording" && remaining <= WARN_SECONDS && (
-          <p className="font-medium text-amber-700">{remaining} seconds left</p>
-        )}
-        {status === "recorded" && !error && (
-          <p className="text-slate-600">Watch your video. If you&apos;re happy with it, submit it, or record again.</p>
-        )}
-        {status === "uploading" && (
-          <div className="space-y-2">
-            <p>Uploading... {progress}% — please keep this page open.</p>
-            <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
-              <div className="h-full bg-captain transition-all" style={{ width: `${progress}%` }} />
+    <section className="studio wrap">
+      <ol className="tracker" aria-label="Recording steps">
+        {["Get ready", "Record", "Review & send"].map((label, i) => (
+          <li key={label} aria-current={step === i + 1 ? "step" : undefined}>
+            <b>{i < step - 1 ? "✓" : i + 1}</b> {label}
+          </li>
+        ))}
+      </ol>
+      <div className="stage">
+        <div className="screen">
+          <video ref={videoRef} playsInline muted hidden={review} aria-label="Camera preview" />
+          <video ref={reviewRef} playsInline controls hidden={!review} aria-label="Recorded video" />
+          {off && (
+            <div className="off">
+              <svg
+                width="54"
+                height="54"
+                viewBox="0 0 48 48"
+                stroke="currentColor"
+                strokeWidth="3"
+                fill="none"
+                aria-hidden="true"
+              >
+                <rect x="3" y="10" width="28" height="28" rx="6" />
+                <path d="M31 20l13 -8v24l-13 -8Z" />
+              </svg>
+              {status === "idle" ? "Camera off" : "Waiting for permission…"}
             </div>
+          )}
+          {status === "countdown" && (
+            <strong className="count" aria-live="assertive">
+              {countdown}
+            </strong>
+          )}
+          {status === "recording" && (
+            <div className="timer">● REC &nbsp; {formatTime(seconds)} / 2:00</div>
+          )}
+        </div>
+        <div className="panel">
+          <h1 aria-live="polite">
+            {off
+              ? "Get ready"
+              : review
+                ? status === "uploading"
+                  ? "Sending…"
+                  : "Your replay"
+                : status === "recording"
+                  ? "Recording"
+                  : "Your cheer"}
+          </h1>
+          <p>{guidance[status]}</p>
+          {status === "recording" && remaining <= WARN_SECONDS && (
+            <b role="status">{remaining} seconds left</b>
+          )}
+          {status === "uploading" && (
+            <div role="status">
+              <progress max="100" value={progress} aria-label="Upload progress" />
+              {progress === 100 ? "Confirming upload…" : progress + "% uploaded"}
+            </div>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <div className="controls">
+            {status === "idle" && (
+              <button className="primary" onClick={startCamera}>
+                Turn on camera
+              </button>
+            )}
+            {status === "starting" && <button onClick={returnToTake}>Cancel</button>}
+            {status === "previewing" && (
+              <>
+                <button className="primary" onClick={startCountdown}>
+                  Start recording
+                </button>
+                <button className="secondary" onClick={returnToTake}>
+                  {blob ? "Keep previous take" : "Turn off camera"}
+                </button>
+              </>
+            )}
+            {status === "countdown" && (
+              <button
+                onClick={() => {
+                  cancelCountdown();
+                  setStatus("previewing");
+                }}
+              >
+                Cancel countdown
+              </button>
+            )}
+            {status === "recording" && (
+              <button className="primary stop" onClick={stopRecording}>
+                Stop recording
+              </button>
+            )}
+            {status === "recorded" && (
+              <>
+                <button className="primary" onClick={submit}>
+                  Send video
+                </button>
+                <button className="secondary" onClick={startCamera}>
+                  Record again
+                </button>
+              </>
+            )}
+            {status === "uploading" && (
+              <button onClick={() => uploadRef.current?.abort()}>Cancel upload</button>
+            )}
           </div>
-        )}
-        {error && (
-          <p role="alert" className="text-red-600">
-            {error}
-          </p>
-        )}
+          {(off || status === "previewing") && (
+            <small>Nothing is uploaded until you choose Send video.</small>
+          )}
+          {(off || status === "previewing") && <CheerIdeas />}
+        </div>
       </div>
-
-      <div className="flex flex-wrap justify-center gap-3">
-        {(status === "idle" || status === "starting") && (
-          <button onClick={startCamera} disabled={status === "starting"} className={`${btn} bg-captain`}>
-            Turn on camera
-          </button>
-        )}
-        {status === "previewing" && (
-          <button onClick={startCountdown} className={`${btn} bg-coral`}>
-            Start recording
-          </button>
-        )}
-        {status === "countdown" && (
-          <button
-            onClick={() => {
-              cancelCountdown();
-              setStatus("previewing");
-            }}
-            className={`${btn} bg-slate-500`}>
-            Cancel
-          </button>
-        )}
-        {status === "recording" && (
-          <button onClick={stopRecording} className={`${btn} bg-slate-800`}>
-            Stop
-          </button>
-        )}
-        {status === "recorded" && (
-          <>
-            <button onClick={reRecord} className={`${btn} bg-slate-500`}>
-              Record again
-            </button>
-            <button onClick={submit} className={`${btn} bg-captain`}>
-              {error ? "Try submitting again" : "Submit video"}
-            </button>
-          </>
-        )}
-        {status === "uploading" && (
-          <button onClick={cancelUpload} className={`${btn} bg-slate-500`}>
-            Cancel upload
-          </button>
-        )}
-      </div>
-    </div>
+    </section>
   );
 }
