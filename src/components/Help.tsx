@@ -7,7 +7,7 @@ export default function Help() {
   return (
     <>
       <button className="help" onClick={() => tips.current?.showModal()}>
-        <span aria-hidden="true">?</span> Recording tips
+        Recording tips
       </button>
       <dialog ref={tips} aria-labelledby="tips">
         <h2 id="tips">Recording tips</h2>
