@@ -16,20 +16,18 @@ Built with Next.js, hosted on Vercel, videos stored in Mux.
 | `src/components/Recorder.tsx` | Working in-browser recorder: camera preview, record, stop, re-record, submit | Jason/Lorena |
 | `src/app/api/upload/route.ts` | Creates a Mux direct upload URL | Shree |
 | `src/app/thanks/page.tsx` | Confirmation page | Jason/Lorena |
-| `src/app/admin/page.tsx` | Placeholder for viewing submissions | Shree + Jason/Lorena |
 
 ## How upload works
 Browser records video -> asks `/api/upload` for a one-time Mux URL -> uploads the file straight to Mux.
 Video never goes through Vercel (Vercel functions reject request bodies over 4.5 MB).
 
 ## Setting up Mux (Shree)
-Until this is done, recording works but **Send video** returns a retry message, and no videos are saved.
+Until this is done, recording works but **Submit video** returns a retry message, and no videos are saved.
 
 **1. Create an access token in Mux**
 1. Log in to https://dashboard.mux.com and pick the environment at the top (use **Production** for the real site).
 2. Go to **Settings > Access Tokens** and click **Create token** (you need to be an admin on the Mux account).
 3. Give it a name like `kid-captain-recorder` and tick **Mux Video: Read and Write**.
-   Also tick **System: Write** if you'll build the admin page now (it's needed to make signing keys for private playback).
 4. Copy the **Token ID** and **Secret Key** right away. Mux only shows the secret once.
 
 **2. Add the keys to Vercel**
@@ -45,7 +43,7 @@ Leave `APP_URL` unset for previews and local development to use the request orig
 
 **3. Redeploy and test**
 1. Vercel only picks up new variables on the next deploy: go to **Deployments**, click **...** on the latest one, and choose **Redeploy**.
-2. Open the site, record a short video, and press **Send video**. You should land on the thank-you page.
+2. Open the site, record a short video, and press **Submit video**. You should land on the thank-you page.
 3. In the Mux dashboard, open **Video > Assets**. The new video should be there, with a **signed** playback policy (private).
 
 **For local testing:** put the same two keys in `.env.local` (never commit that file).

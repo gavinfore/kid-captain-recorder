@@ -1,125 +1,22 @@
 @import "tailwindcss";
 
-:root {
-  --accent: #1647a3;
-  --muted: #506078;
-  --line: #dce2eb;
+@theme inline {
+  --color-captain: #0b3d91; /* deep navy blue */
+  --color-captain-dark: #072a66;
+  --color-sun: #ffc845; /* warm yellow accent */
+  --color-coral: #ef4b3f; /* record red */
+  --color-sand: #fff8ec; /* soft background */
 }
 
 body {
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  color: #19263c;
-  font: 1rem/1.55 system-ui, sans-serif;
+  font-family: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
-main { flex: 1; }
-.wrap { width: min(960px, 90%); margin-inline: auto; }
-header, .controls, .tracker, .tracker li, .ideas div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-header {
-  justify-content: space-between;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
-}
-.brand { font-size: 1.2rem; font-weight: 700; }
-footer { padding: 20px 0; text-align: center; }
-footer, small { color: var(--muted); font-size: .875rem; }
-
-h1, h2 { font-weight: 700; line-height: 1.2; letter-spacing: -.025em; }
-h1 { font-size: clamp(1.6rem, 3vw, 2rem); }
-h2 { font-size: 1.4rem; }
-p { margin: 14px 0; }
-.intro { max-width: 580px; margin-block: clamp(48px, 12vh, 120px); }
-.intro ol { list-style: decimal; padding-left: 1.4em; margin: 24px 0; }
-.intro li { margin: 8px 0; }
-.intro li::marker { color: var(--accent); font-weight: 600; }
-
-button, summary, .primary {
-  color: var(--accent);
-  font-weight: 600;
-  cursor: pointer;
-}
-button, .primary { min-height: 44px; }
-button:hover, summary:hover { text-decoration: underline; }
-.primary, .ideas button {
-  display: inline-flex;
-  align-items: center;
-  border-radius: 7px;
-  padding: 10px 18px;
-}
-.primary, .ideas [aria-pressed=true] { background: var(--accent); color: white; }
-.primary:hover { background: #113779; text-decoration: none; }
-.stop, .stop:hover { background: #b0202b; }
-:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
-.help { font-size: .9rem; }
-dialog { margin: auto; padding: 24px; width: min(90%, 460px); border-radius: 10px; color: inherit; }
-dialog::backdrop { background: #101d3466; }
-
-.studio { margin-block: 38px; }
-.tracker { gap: 24px; margin-bottom: 24px; color: var(--muted); font-size: .9rem; }
-.tracker li { gap: 6px; }
-.tracker b {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: #edf1f7;
-}
-.tracker [aria-current] { color: var(--accent); font-weight: 600; }
-.tracker [aria-current] b { background: var(--accent); color: white; }
-.stage {
-  display: grid;
-  grid-template-columns: 3fr 2fr;
-  gap: 32px;
-  align-items: start;
-}
-.screen {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  border-radius: 10px;
-  background: #172235;
-  color: white;
-}
-.screen video, .off, .count {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.off, .count { display: grid; justify-items: center; align-content: center; gap: 8px; }
-.off svg { width: 38px; height: 38px; }
-.count { background: #0006; font-size: 4rem; }
-.timer {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  background: #a91827;
-  padding: 4px 10px;
-  border-radius: 5px;
-  font-variant-numeric: tabular-nums;
-}
-.controls, .ideas div { flex-wrap: wrap; margin: 18px 0 12px; }
-.ideas { margin-top: 18px; }
-.ideas div { gap: 8px; margin-top: 10px; }
-.ideas button { border: 1px solid var(--line); padding: 6px 12px; }
-[role=alert] { color: #a41820; }
-progress { display: block; width: 100%; accent-color: var(--accent); }
-
-@media (max-width: 800px) {
-  .studio { max-width: 580px; margin-block: 24px; }
-  .stage { grid-template-columns: 1fr; gap: 20px; }
-  .tracker { justify-content: space-between; gap: 4px; font-size: .8rem; margin-bottom: 18px; }
-  .tracker li { gap: 4px; }
-}
-@media (max-width: 370px) {
-  .tracker { font-size: .73rem; }
-  .tracker b { width: 19px; height: 19px; }
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

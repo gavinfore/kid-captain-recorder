@@ -14,16 +14,21 @@ const ideas = [
 export default function CheerIdeas() {
   const [choice, setChoice] = useState<number | null>(null);
   return (
-    <details className="ideas">
-      <summary>Need an idea?</summary>
-      <div role="group" aria-label="Choose a topic">
+    <details className="rounded-2xl bg-sand px-4 py-2 text-slate-700">
+      <summary className="cursor-pointer py-2 font-semibold text-captain">Need an idea?</summary>
+      <div className="flex flex-wrap gap-2 py-2" role="group" aria-label="Choose a topic">
         {ideas.map(([topic], i) => (
-          <button key={topic} aria-pressed={choice === i} onClick={() => setChoice(i)}>
+          <button
+            className="cursor-pointer rounded-full border border-captain bg-white px-4 py-2 font-medium text-captain aria-pressed:bg-captain aria-pressed:text-white"
+            key={topic}
+            aria-pressed={choice === i}
+            onClick={() => setChoice(i)}
+          >
             {topic}
           </button>
         ))}
       </div>
-      <p aria-live="polite">
+      <p className="pb-2 pt-1" aria-live="polite">
         {choice === null ? "Pick a topic for a recording prompt." : ideas[choice][1]}
       </p>
     </details>

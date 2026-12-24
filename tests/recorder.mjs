@@ -25,13 +25,15 @@ async function open(t, width = 390) {
   await page.route("**/api/upload", (route) => route.fulfill({ status: 503 }));
   await page.goto("/");
   const click = (name) => page.getByRole("button", { name, exact: true }).click();
-  await page.getByRole("link", { name: "Get started" }).click();
-  await page.getByText("Camera off").waitFor();
+  await page.getByRole("link", { name: "Start recording" }).click();
+  await page.getByText("Your camera is off.").waitFor();
   return { page, click };
 }
 
 test("mobile layout, tips, prompts and blocked permissions", async (t) => {
   const { page, click } = await open(t, 320);
+  assert.equal(await page.getByRole("link", {name: "Admin"}).count(), 0);
+  assert.equal((await page.request.get("/admin")).status(), 404);
   await click("Recording tips");
   await click("Got it");
   await page.getByText("Need an idea?").click();
@@ -66,7 +68,7 @@ test("late permission grant after cancellation releases both tracks", async (t) 
   await page.waitForFunction(() =>
     window.stream.getTracks().every((track) => track.readyState === "ended"),
   );
-  await page.getByText("Camera off").waitFor();
+  await page.getByText("Your camera is off.").waitFor();
 });
 
 test("record, preserve a take, cancel setup, retry a failed PUT and confirm success", async (t) => {
@@ -86,7 +88,7 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
   await click("Record again");
   await click("Keep previous take");
   assert.equal(await replay.getAttribute("src"), original);
-  await click("Send video");
+  await click("Submit video");
   await page.getByText(/couldn’t confirm/).waitFor();
 
   let release;
@@ -102,7 +104,7 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
     { times: 1 },
   );
   const setup = page.waitForRequest("**/api/upload");
-  await click("Send video");
+  await click("Submit video");
   await setup;
   await click("Cancel upload");
   await page.getByText(/Upload canceled/).waitFor();
@@ -123,10 +125,10 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
       },
     });
   });
-  await click("Send video");
+  await click("Submit video");
   await page.getByText(/couldn’t confirm/).waitFor();
   assert.equal(await replay.getAttribute("src"), original);
-  await click("Send video");
+  await click("Submit video");
   await page.waitForURL("**/thanks");
   assert(sizes[0] > 0);
   assert.deepEqual(sizes, [sizes[0], sizes[0]]);
@@ -141,7 +143,7 @@ test("elapsed time limit automatically ends a desktop recording", async (t) => {
     const now = Date.now;
     Date.now = () => now() + 120000;
   });
-  await page.getByText("Send video", { exact: true }).waitFor();
+  await page.getByText("Submit video", { exact: true }).waitFor();
 });
 
 test("a failed camera restart preserves the replay and leaving warns the user", async (t) => {
