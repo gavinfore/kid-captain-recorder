@@ -14,7 +14,11 @@ before(async () => {
 after(async () => browser?.close());
 
 async function open(t, width = 390) {
-  const page = await browser.newPage({ baseURL, viewport: { width, height: 844 } });
+  const page = await browser.newPage({
+    baseURL,
+    hasTouch: width < 768,
+    viewport: { width, height: 844 },
+  });
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -86,7 +90,7 @@ test("record, preserve a take, cancel setup, retry a failed PUT and confirm succ
   await click("Stop recording");
   const replay = page.getByLabel("Recorded video");
   await replay.waitFor();
-  await page.waitForFunction(() => document.querySelector("video[controls]").videoWidth === 1280);
+  await checkReplay(page, 720, 960);
   const original = await replay.getAttribute("src");
   assert.match(original, /^blob:/);
   await click("Record again");
@@ -172,6 +176,7 @@ test("elapsed time limit automatically ends a desktop recording", async (t) => {
     Date.now = () => now() + 120000;
   });
   await page.getByText("Submit video", { exact: true }).waitFor();
+  await checkReplay(page, 1280, 720);
 });
 
 test("a failed camera restart preserves the replay and leaving warns the user", async (t) => {
@@ -378,3 +383,39 @@ test("existing video validates before replacement, needs no camera and submits t
   assert.equal(requests, 1);
   assert(sent?.equals(clip.buffer));
 });
+
+async function checkReplay(page, width, height) {
+  await page.waitForFunction(() => document.querySelector("video[controls]").videoWidth > 0);
+  const saved = await page.getByLabel("Recorded video").evaluate((v) => [v.videoWidth, v.videoHeight]);
+  assert.deepEqual(saved, [width, height]);
+  await checkFrame(page, "Recorded video", width / height);
+}
+
+async function checkFrame(page, label, ratio) {
+  const box = await page.getByLabel(label).boundingBox();
+  assert(Math.abs(box.width / box.height - ratio) < 0.01, JSON.stringify(box));
+}
+
+for (const portrait of [true, false]) {
+  test(
+    "touch camera locks " + (portrait ? "portrait" : "landscape") + " through rotation and replay",
+    async (t) => {
+      const { page, click } = await open(t);
+      const tall = { width: 390, height: 844 };
+      const wide = { width: 844, height: 390 };
+      await click("Turn on camera");
+      await page.getByText("Start recording", { exact: true }).waitFor();
+      await checkFrame(page, "Camera preview", 3 / 4);
+      await page.setViewportSize(wide);
+      await checkFrame(page, "Camera preview", 16 / 9);
+      await click("Start recording");
+      if (portrait) await page.setViewportSize(tall);
+      await page.getByText("Stop recording", { exact: true }).waitFor();
+      await page.setViewportSize(portrait ? wide : tall);
+      await checkFrame(page, "Camera preview", portrait ? 3 / 4 : 16 / 9);
+      await page.getByText(/0:02 \/ 2:00/).waitFor();
+      await click("Stop recording");
+      await checkReplay(page, portrait ? 720 : 1280, portrait ? 960 : 720);
+    },
+  );
+}

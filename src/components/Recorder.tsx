@@ -48,11 +48,6 @@ function cameraErrorMessage(e: unknown) {
   }
 }
 
-// Every recording is this size. We draw the camera into a canvas of this size and record the
-// canvas, because Safari otherwise adds black bars when the camera changes size mid-recording.
-const OUT_WIDTH = 1280;
-const OUT_HEIGHT = 720;
-
 function formatTime(total: number) {
   const m = Math.floor(total / 60);
   const s = total % 60;
@@ -83,6 +78,8 @@ export default function Recorder() {
   const drawLoopRef = useRef<number | null>(null);
   const canvasTrackRef = useRef<MediaStreamTrack | null>(null);
 
+  const [recordingPortrait, setRecordingPortrait] = useState(false);
+  const [reviewPortrait, setReviewPortrait] = useState(false);
   const [status, setStatus] = useState<Status>("idle");
   const [blob, setBlob] = useState<Blob | null>(null);
   const imported = !!blob && blob instanceof File;
@@ -277,10 +274,15 @@ export default function Recorder() {
     if (!stream || !video) return;
     chunksRef.current = [];
 
-    // Draw each camera frame into a fixed 16:9 canvas, cropping the edges so it always fills.
+    // Read the visible frame when the countdown ends. Keep this canvas size
+    // for the whole take, even when Safari changes the camera dimensions.
+    const portrait = video.clientHeight > video.clientWidth;
+    const width = portrait ? 720 : 1280;
+    const height = portrait ? 960 : 720;
+    setRecordingPortrait(portrait);
     const canvas = document.createElement("canvas");
-    canvas.width = OUT_WIDTH;
-    canvas.height = OUT_HEIGHT;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext("2d");
     if (!ctx || typeof canvas.captureStream !== "function") {
       setError("This browser couldn't start recording. Please try a different browser.");
@@ -291,10 +293,10 @@ export default function Recorder() {
       const vw = video.videoWidth;
       const vh = video.videoHeight;
       if (vw && vh) {
-        const scale = Math.max(OUT_WIDTH / vw, OUT_HEIGHT / vh);
-        const sw = OUT_WIDTH / scale;
-        const sh = OUT_HEIGHT / scale;
-        ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, OUT_WIDTH, OUT_HEIGHT);
+        const scale = Math.max(width / vw, height / vh);
+        const sw = width / scale;
+        const sh = height / scale;
+        ctx.drawImage(video, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, width, height);
       }
       drawLoopRef.current = requestAnimationFrame(draw);
     };
@@ -332,7 +334,7 @@ export default function Recorder() {
         setStatus(blob ? "recorded" : "idle");
         return;
       }
-      reviewTake(recorded);
+      reviewTake(recorded, portrait);
     };
     recorderRef.current = recorder;
     setSeconds(0);
@@ -340,7 +342,8 @@ export default function Recorder() {
     setStatus("recording");
   }
 
-  function reviewTake(recorded: Blob) {
+  function reviewTake(recorded: Blob, portrait = false) {
+    setReviewPortrait(portrait);
     clearPlayback();
     const url = URL.createObjectURL(recorded);
     playbackUrlRef.current = url;
@@ -416,13 +419,27 @@ export default function Recorder() {
   }
 
   const review = status === "recorded" || status === "uploading";
+  const frame = review
+    ? reviewPortrait
+      ? "portrait"
+      : "wide"
+    : status === "recording"
+      ? recordingPortrait
+        ? "portrait"
+        : "wide"
+      : status === "previewing" || status === "countdown"
+        ? "auto"
+        : "wide";
   const remaining = MAX_SECONDS - seconds;
   const btn =
     "rounded-full px-6 py-3 text-base font-semibold text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <div className="space-y-4">
-      <div className="relative aspect-video overflow-hidden rounded-2xl bg-black">
+      <div
+        data-frame={frame}
+        className="camera-frame relative mx-auto overflow-hidden rounded-2xl bg-black"
+      >
         <video
           ref={videoRef}
           muted
@@ -437,6 +454,9 @@ export default function Recorder() {
           controls
           hidden={!review}
           aria-label="Recorded video"
+          onLoadedMetadata={({ currentTarget }) => {
+            if (imported) setReviewPortrait(currentTarget.videoHeight > currentTarget.videoWidth);
+          }}
           className="absolute inset-0 h-full w-full object-contain"
         />
 
